@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+
+# Blockpad autosave / scratch
+*.bpad.bak
+autosave/

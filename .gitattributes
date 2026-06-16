@@ -1,0 +1,4 @@
+# Preserve exact bytes / line endings for Blockpad files (BOM-sensitive XML)
+*.bpad -text
+# Packaged skill is a zip archive
+*.skill binary

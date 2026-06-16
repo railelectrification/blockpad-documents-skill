@@ -1,0 +1,23 @@
+{
+  "skill_name": "blockpad-documents",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create a Blockpad calc sheet for a simply supported steel beam: span 24 ft, uniform dead load 1.0 klf and live load 1.5 klf. Use LRFD load combination 1.2D + 1.6L. Compute the factored uniform load, the maximum moment (wL^2/8) and maximum shear (wL/2), and check the moment against an available flexural strength of 350 kip-ft. Make it look like a professional engineering calculation report.",
+      "expected_output": "A .bpad report with named-value inputs (w_D, w_L, L), a factored load equation, Mu and Vu equations with units (kip-ft, kip), and a demand/capacity check (Mu <= 350 kip-ft) showing it passes. Headings, clean layout, units throughout.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Make a Blockpad document that computes the Hertzian line-contact pressure and factor of safety for a steel roller pressed against a flat steel plate. Roller diameter 50 mm, contact length 100 mm, total load 5 kN, E = 210 GPa, Poisson's ratio 0.3, allowable contact stress 1500 MPa. Include a small sketch of the roller on the plate and a table summarizing the results.",
+      "expected_output": "A .bpad report using Hertzian line-contact formulas (effective modulus, half-contact-width b, peak pressure p_max = 2F/(pi*b*L)), units throughout, a <canvas> sketch of a circle/roller on a line/plate with a load arrow, and a results table (table or spreadsheet) with p_max and FoS = 1500 MPa / p_max.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Convert the attached hand-calc (hand-calc.md) into a live Blockpad document where the numbers are real equations with units, not static text. Preserve the variable names and check that the recomputed results match the source.",
+      "expected_output": "A .bpad report mirroring the shaft-sizing calc: P, N, tau_allow, K as named inputs with units; omega, T, T_d, required d as equations; round-up to 30 mm; and an actual-stress check (23.1 MPa < 40 MPa). Recomputed values should match the source's printed numbers.",
+      "files": ["source/hand-calc.md"]
+    }
+  ]
+}
