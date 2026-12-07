@@ -1,203 +1,387 @@
 #!/usr/bin/env python3
-"""Validate a .bpad file: XML well-formedness + Blockpad schema sanity lint.
+"""Validate .bpad files: XML well-formedness + Blockpad schema lint.
 
 Usage:
-    python validate_bpad.py path/to/file.bpad
+    python validate_bpad.py [--strict] [--quiet] file1.bpad [file2.bpad ...]
 
-Exit code 0 = passed (no errors). Non-zero = errors found.
-Warnings do not fail the check but are printed.
+Exit codes:
+    0  no errors (warnings allowed, unless --strict)
+    1  errors found (or warnings found with --strict)
+    2  bad usage / file not found
 
-This is a *static* check. It cannot confirm that formulas compute correctly
-or that the document renders nicely -- for that, open the file in Blockpad
-(see open_in_blockpad.py). But it catches the most common machine-made
-mistakes: malformed XML, unescaped characters in formula attributes,
-frame names with spaces, missing the <document> root, etc.
+This is a *static* check. It cannot confirm that formulas compute correctly or
+that the document renders nicely -- for that, open the file in Blockpad (see
+open_in_blockpad.py). It catches the machine-made mistakes that have actually
+broken generated documents: malformed XML, unescaped formula characters, bad
+names, heading-level mistakes, inline-spacing bugs, and a set of known
+formula pitfalls.
 """
-import sys
+import argparse
 import re
+import sys
 import xml.etree.ElementTree as ET
 
-# Warnings/messages can contain Unicode (Greek letters); the default Windows
-# console codec (cp1252) would crash on them. Force UTF-8 with safe fallback.
-try:
+try:  # Greek letters in messages would crash a cp1252 Windows console.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 except (AttributeError, ValueError):
     pass
 
-ERR = []
-WARN = []
+NBSP = " "
+FRAME_TAGS = ("report", "spreadsheet", "notebook")
+# 1-3 letters followed by digits: A5, D150, BR12, P1, d1 ... Blockpad reads these
+# as cell addresses, so they cannot be used as value names.
+CELLREF_RE = re.compile(r"[A-Za-z]{1,3}\d+")
+IDENT_RE = re.compile(r"[^\W\d][\w$]*", re.UNICODE)
+# Names that collide with Blockpad built-in constants.
+RESERVED = {"pi", "π", "e", "i", "j"}
+LATEX_CMD_RE = re.compile(
+    r"\\(tau|phi|varphi|sigma|omega|theta|nu|mu|alpha|beta|gamma|delta|lambda|"
+    r"rho|pi|epsilon|varepsilon|eta|psi|chi|zeta|kappa|xi|Delta|Sigma|Omega|"
+    r"Phi|Theta|Gamma|Lambda|Psi)\b")
+ROUND_UNIT_RE = re.compile(
+    r"\b(Ceiling|Floor|RoundUp|RoundDown|Round)\s*\([^,()]+,\s*[\d.]+\s*[A-Za-z]")
+MANUAL_2PI_RE = re.compile(r"2\s*\*\s*(pi|π)|(pi|π)\s*\*\s*2\b")
 
 
-def err(msg):
-    ERR.append(msg)
+class Result:
+    def __init__(self, path):
+        self.path = path
+        self.errors = []
+        self.warnings = []
+
+    def err(self, msg):
+        self.errors.append(msg)
+
+    def warn(self, msg):
+        self.warnings.append(msg)
 
 
-def warn(msg):
-    WARN.append(msg)
+def split_assignment(formula):
+    """Return (lhs, rhs) for 'name = expr', or None if not an assignment.
+
+    Skips ==, !=, <=, >=, => so comparisons and lambdas are not mistaken for
+    assignments.
+    """
+    for m in re.finditer(r"=", formula):
+        k = m.start()
+        prev = formula[k - 1] if k > 0 else ""
+        nxt = formula[k + 1] if k + 1 < len(formula) else ""
+        if prev in "=!<>" or nxt in "=>":
+            continue
+        return formula[:k].strip(), formula[k + 1:].strip()
+    return None
 
 
-def main(path):
-    with open(path, "rb") as f:
-        raw = f.read()
+def lhs_names(lhs):
+    """Names defined by an assignment LHS: 'x', 'f(a, b)', '[x, y]'."""
+    lhs = lhs.strip()
+    if lhs.startswith("[") and lhs.endswith("]"):
+        return [p.strip() for p in lhs[1:-1].split(",") if p.strip()]
+    m = re.match(r"^(.+?)\s*\(.*\)$", lhs)  # custom function f(a, b)
+    return [m.group(1).strip() if m else lhs]
 
-    # 1. Encoding / BOM. Blockpad writes UTF-8; a BOM is present in its own
-    #    files. Not strictly required, but we flag a non-utf8-decodable file.
+
+def frame_of(parents, el):
+    while el is not None and el.tag not in FRAME_TAGS:
+        el = parents.get(el)
+    return el
+
+
+def inside(parents, el, tag):
+    p = parents.get(el)
+    while p is not None:
+        if p.tag == tag:
+            return True
+        p = parents.get(p)
+    return False
+
+
+def describe(el):
+    f = el.attrib.get("formula")
+    if f:
+        return f"<{el.tag} formula={f!r}>"
+    txt = "".join(el.itertext()).strip()
+    return f"<{el.tag}> {txt[:40]!r}" if txt else f"<{el.tag}>"
+
+
+def validate(path):
+    r = Result(path)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        r.err(f"Cannot read file: {e}")
+        return r
+
+    # --- Encoding -----------------------------------------------------------
+    if not raw.startswith(b"\xef\xbb\xbf"):
+        r.warn("File has no UTF-8 BOM. Blockpad writes one; the skill's "
+               "convention is to write it too (open(..., 'wb') + b'\\xef\\xbb\\xbf').")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as e:
-        err(f"File is not valid UTF-8: {e}")
-        report(path)
-        return
+        r.err(f"File is not valid UTF-8: {e}")
+        return r
+    if not text.lstrip().startswith("<?xml"):
+        r.warn("No XML declaration on the first line.")
 
-    # 2. XML well-formedness.
+    # --- Well-formedness ----------------------------------------------------
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as e:
-        err(f"XML is not well-formed: {e}")
-        # The single most common cause is an unescaped < > & " inside a
-        # formula="..." attribute (e.g. a lambda  x => ...  or  a < b).
-        hint_unescaped(text)
-        report(path)
-        return
+        r.err(f"XML is not well-formed: {e}")
+        for m in re.finditer(r'(formula|hide|valuedef)="([^"]*)"', text):
+            val = m.group(2)
+            if "<" in val or re.search(r"&(?!amp;|lt;|gt;|quot;|apos;|#)", val):
+                r.err(f"  Likely cause: unescaped character in {m.group(1)}=\"{val}\". "
+                      f"Write &lt; &gt; &amp; inside attributes (a lambda x => y "
+                      f"becomes x =&gt; y; a header field is &amp;[Page]).")
+                break
+        return r
 
-    # 3. Root element.
+    parents = {c: p for p in root.iter() for c in p}
+
+    # --- Root / frames ------------------------------------------------------
     if root.tag != "document":
-        err(f"Root element is <{root.tag}>, expected <document>.")
+        r.err(f"Root element is <{root.tag}>, expected <document>.")
     if "version" not in root.attrib:
-        warn("<document> has no version attribute (Blockpad uses version=\"1.8\").")
-
-    # 4. There should be at least one top-level frame.
-    frames = [c for c in root if c.tag in ("report", "spreadsheet", "notebook")]
+        r.warn('<document> has no version attribute (Blockpad 1.8.x uses version="1.8").')
+    frames = [c for c in root if c.tag in FRAME_TAGS]
     if not frames:
-        err("No top-level frame found (expected at least one <report>, "
-            "<spreadsheet>, or <notebook>).")
+        r.err("No top-level frame (<report>, <spreadsheet>, or <notebook>).")
+    if not any(c.tag == "include" for c in root):
+        r.warn("No <include target=\"Library.X\" /> elements. Blockpad's own files "
+               "include Math/Logic/Lookup/Text/...; copy the block from the template.")
 
-    # 5. Frame names must be identifier-like (no spaces, not a cell-ref).
-    seen_names = {}
+    seen_frames = set()
     for fr in frames:
         name = fr.attrib.get("name")
         if name is None:
-            warn(f"<{fr.tag}> has no name attribute; it cannot be cross-referenced.")
+            r.warn(f"<{fr.tag}> has no name attribute; it cannot be cross-referenced.")
             continue
-        if " " in name:
-            err(f"Frame name '{name}' contains a space. Frame/value names must "
-                f"have no spaces (use the title attribute for the display name).")
-        if re.fullmatch(r"[A-Za-z]{1,3}\d+", name):
-            warn(f"Frame name '{name}' looks like a spreadsheet cell reference; "
-                 f"this can confuse Blockpad. Choose a different name.")
-        if name in seen_names:
-            err(f"Duplicate frame name '{name}'. Frame names must be unique.")
-        seen_names[name] = True
+        check_identifier(r, name, f"Frame name '{name}'", hard=True)
+        if name in seen_frames:
+            r.err(f"Duplicate frame name '{name}'.")
+        seen_frames.add(name)
+        if fr.tag == "report" and "pagesize" not in fr.attrib:
+            r.warn(f"Report '{name}' has no pagesize (816, 1056 = US Letter).")
 
-    # 6. Every <dynexp> should carry a formula attribute and an <expbody>.
+    # --- Other named objects (tables, canvases, sections, cells, fields) ----
+    for el in root.iter():
+        if el.tag in FRAME_TAGS or el.tag in ("param", "stylerule", "labelformat", "include"):
+            continue
+        name = el.attrib.get("name")
+        if name:
+            check_identifier(r, name, f"<{el.tag}> name '{name}'",
+                             hard=el.tag in ("table", "canvas", "section", "solversection"))
+
+    # --- ids ----------------------------------------------------------------
+    ids = {}
+    for el in root.iter():
+        i = el.attrib.get("id")
+        if i:
+            if i in ids:
+                r.err(f"Duplicate id '{i}' (on <{ids[i]}> and <{el.tag}>). Link "
+                      f"targets and page refs need unique ids.")
+            ids[i] = el.tag
+    for el in root.iter("link"):
+        addr = el.attrib.get("address", "")
+        if addr.startswith("#") and ";" in addr:
+            target = addr.split(";", 1)[1]
+            if target and target not in ids:
+                r.warn(f"Link to '#{addr[1:]}' points at an id that does not exist.")
+    for el in root.iter("valuefield"):
+        m = re.search(r"\[PageRef=([^\]]+)\]", el.attrib.get("formula", ""))
+        if m and m.group(1) not in ids:
+            r.warn(f"&[PageRef={m.group(1)}] refers to a missing heading id.")
+
+    # --- Heading hierarchy --------------------------------------------------
+    for fr in frames:
+        if fr.tag != "report":
+            continue
+        prev = None
+        for h in fr.iter("heading"):
+            if inside(parents, h, "header") or inside(parents, h, "footer"):
+                continue
+            lvl = int(h.attrib.get("level", "0") or 0)
+            if lvl >= 4:   # Heading 5 'Good to know' notes are unnumbered asides
+                continue
+            if prev is None and lvl > 0:
+                r.warn(f"First heading in '{fr.attrib.get('name')}' is level=\"{lvl}\" "
+                       f"(Heading {lvl + 1}); it will number as 0.1. Top-level "
+                       f"sections are <heading> with no level attribute.")
+            elif prev is not None and lvl > prev + 1:
+                r.warn(f"Heading {describe(h)} jumps from Heading {prev + 1} to "
+                       f"Heading {lvl + 1}; levels should step by one.")
+            prev = lvl
+
+    # --- Equations ----------------------------------------------------------
+    defined = {}   # (frame-name, container-id, name) -> count
     for de in root.iter("dynexp"):
-        if "formula" not in de.attrib:
-            err("A <dynexp> has no formula attribute.")
+        f = de.attrib.get("formula")
+        if f is None:
+            r.err("A <dynexp> has no formula attribute.")
+            continue
         body = de.find("expbody")
         if body is None:
-            warn("A <dynexp> has no <expbody>; Blockpad shows the body text from "
-                 "this element. Usually expbody text == the formula attribute.")
-        # Note: expbody text and the formula attribute CAN legitimately differ
-        # (Blockpad's "show steps" mode puts just the name in expbody). So we do
-        # not warn on a mismatch -- only on a missing body.
+            r.warn(f"<dynexp formula={f!r}> has no <expbody> (the displayed formula).")
+        else:
+            b = (body.text or "").strip()
+            # Legit variant: "show steps" puts only the name in expbody.
+            asg = split_assignment(f)
+            name_only = asg and b == asg[0]
+            if b and b != f.strip() and not name_only:
+                r.warn(f"<expbody> {b!r} differs from formula {f!r}. The page shows "
+                       f"the expbody but computes the formula; keep them identical.")
+        res = de.find("expresult")
+        if res is not None and res.text and res.text[:1] == " ":
+            r.warn(f"<expresult> for {f!r} starts with an ordinary space; Blockpad "
+                   f"writes a non-breaking space (&#160;= value).")
 
-    # 7. Computed cells: a <c> with a formula normally caches a value child.
+        if inside(parents, de, "solversection"):
+            continue  # solver equations are equations, not assignments
+        asg = split_assignment(f)
+        if not asg:
+            continue
+        fr = frame_of(parents, de)
+        # Named values are scoped to their container; approximate with the
+        # nearest enclosing section (or the frame).
+        scope = parents.get(de)
+        while scope is not None and scope.tag not in ("section",) + FRAME_TAGS:
+            scope = parents.get(scope)
+        for nm in lhs_names(asg[0]):
+            check_identifier(r, nm, f"Value name '{nm}' in {f!r}", hard=True)
+            key = (id(scope), nm)
+            defined[key] = defined.get(key, 0) + 1
+            if defined[key] == 2:
+                r.err(f"'{nm}' is assigned more than once in the same container "
+                      f"(latest: {f!r}). Each name needs a single definition.")
+
+    # --- Cells --------------------------------------------------------------
     for c in root.iter("c"):
         f = c.attrib.get("formula", "")
-        # Function/lambda-definition cells legitimately cache no scalar value.
-        if "=>" in f or f.startswith("function"):
+        if not f or "=>" in f or f.startswith("function"):
             continue
-        if "formula" in c.attrib and len(list(c)) == 0 and not (c.text and c.text.strip()):
-            warn(f"Cell with formula {c.attrib['formula']!r} caches no value "
-                 f"(<num>/<textvalue>). Blockpad will compute it on open, but a "
-                 f"cached value makes the file display correctly immediately.")
+        if len(list(c)) == 0 and not (c.text and c.text.strip()):
+            r.warn(f"Cell formula {f!r} caches no value (<num>/<textvalue>). "
+                   f"Blockpad computes it on open, but a cached value displays "
+                   f"immediately and acts as a self-check.")
 
-    # 8. Known-pitfall lint on formulas and field codes (encodes real mistakes
-    #    seen in generated documents).
+    # --- Formula pitfall lint ----------------------------------------------
+    rot_units = bool(re.search(r"\b(rpm|rps|Hz)\b", text))
     for el in root.iter():
-        f = el.attrib.get("formula", "")
-        if not f:
-            continue
-        # 8a. Backslash-LaTeX Greek/commands do NOT render in Blockpad -- it shows
-        #     the literal text "\tau". Use the Unicode character instead.
-        m = re.search(r"\\(tau|phi|sigma|omega|theta|nu|mu|alpha|beta|gamma|"
-                      r"delta|lambda|rho|pi|epsilon|eta|psi|chi|Delta|Sigma|"
-                      r"Omega|Phi|Theta)\b", f)
-        if m:
-            warn(f"Formula {f!r} uses a backslash command '\\{m.group(1)}'. "
-                 f"Blockpad does not render LaTeX commands -- use the actual "
-                 f"Unicode Greek letter (e.g. τ, φ, σ, ω) and "
-                 f"underscores for subscripts (M_n).")
-        # 8b. Rounding-to-a-multiple with a *unit* on the 2nd arg raises
-        #     "Units null and X are incompatible". Use a unitless multiple + `to`.
-        m = re.search(r"\b(Ceiling|Floor)\s*\([^,]+,\s*[\d.]+\s*[A-Za-z]", f)
-        if m:
-            warn(f"Formula {f!r} passes a unit on the rounding multiple "
-                 f"({m.group(1)}(value, 5 mm)). This often errors with 'Units "
-                 f"null and ... are incompatible'. Use a unitless multiple and "
-                 f"convert: {m.group(1)}(value, 5) to mm.")
-        # 8c. Manual 2*pi on a value that may carry rotational units (rpm/Hz).
-        if re.search(r"2\s*\*\s*(pi|π)\s*\*", f) and re.search(r"\b(rpm|Hz|rps)\b", text):
-            warn(f"Formula {f!r} applies 2*pi manually. Blockpad's rpm/Hz are "
-                 f"true rotational-rate units that already include the 2*pi -- "
-                 f"convert directly (e.g. omega = N to rad/s) instead of "
-                 f"multiplying by 2*pi.")
+        for attr in ("formula", "refformula", "hide"):
+            f = el.attrib.get(attr, "")
+            if not f:
+                continue
+            m = LATEX_CMD_RE.search(f)
+            if m:
+                r.warn(f"{attr}={f!r} uses '\\{m.group(1)}'. Blockpad shows LaTeX "
+                       f"commands literally; use the Unicode letter (τ φ σ ω ...).")
+            if "\\(" in f:
+                r.warn(f"{attr}={f!r} uses a \\( ... \\) wrapper. Prefer Unicode + "
+                       f"underscore subscripts (φP_n, A_g), which is what Blockpad's "
+                       f"own files use.")
+            m = ROUND_UNIT_RE.search(f)
+            if m:
+                r.warn(f"{attr}={f!r}: {m.group(1)}() with a unit on the second "
+                       f"argument tends to fail with 'Units null and X are "
+                       f"incompatible'. Use a unitless argument and convert: "
+                       f"{m.group(1)}(x, 5) to mm.")
+            if rot_units and MANUAL_2PI_RE.search(f):
+                r.warn(f"{attr}={f!r} multiplies by 2π by hand, and the document "
+                       f"uses rpm/rps/Hz. Those units already include 2π; write "
+                       f"ω = N to rad/s.")
+            if re.search(r"[*/]\s*(60|1000)\b(?!\s*[A-Za-z])", f):
+                r.warn(f"{attr}={f!r} contains a bare conversion-looking constant "
+                       f"(60 or 1000). If it converts units, use a unit token and "
+                       f"'to' instead.")
 
-    # 8d. Wrong page-count field token. Blockpad uses &[PageCount], not &[Pages].
+    for el in root.iter():
+        for t in (el.text, el.tail):
+            if t and LATEX_CMD_RE.search(t):
+                r.warn(f"Text {t.strip()[:40]!r} contains a LaTeX command; it will "
+                       f"display literally. Use Unicode.")
+                break
+
     if "[Pages]" in text:
-        warn("Header/footer uses the field code &[Pages]. The correct token is "
-             "&[PageCount] (the &[Pages] form renders as '###').")
+        r.warn("Field code &[Pages] renders as '###'; use &[PageCount].")
 
-    # 8e. Inline spacing. Blockpad trims ordinary whitespace (and XML
-    #     indentation) directly adjacent to inline elements, so a value or a
-    #     bold run joins the surrounding text. Visible spaces at those
-    #     boundaries must be non-breaking (U+00A0 / &#160;). If the document has
-    #     inline fields or spans but no non-breaking space anywhere, the spacing
-    #     is almost certainly broken.
-    inline_fields = sum(1 for vf in root.iter("valuefield")
-                        if vf.attrib.get("type") == "inline")
-    spans = sum(1 for _ in root.iter("span"))
-    # Gather parsed element text/tail so both literal U+00A0 and the
-    # &#160; / &#xa0; entity forms are seen (entities are decoded here).
-    inline_text = "".join((e.text or "") + (e.tail or "") for e in root.iter())
-    if (inline_fields or spans) and " " not in inline_text:
-        warn("Document has inline <valuefield>s/<span>s but no non-breaking "
-             "spaces (U+00A0). Blockpad trims ordinary spaces and XML "
-             "indentation at inline boundaries, so values and bold runs will "
-             "join the adjacent text. Use a non-breaking space (&#160;) for any "
-             "visible space that touches an inline field, a <span> style change, "
-             "or a <link> -- e.g. header \"Page&#160;<field>&#160;of&#160;"
-             "<field>\" and \"...load is&#160;<valuefield .../>.\".")
+    # --- Inline spacing (per element, not document-wide) --------------------
+    INLINE = ("valuefield", "span", "link")
+    for p in root.iter():
+        kids = list(p)
+        for idx, k in enumerate(kids):
+            if k.tag not in INLINE:
+                continue
+            if k.tag == "valuefield" and k.attrib.get("type") != "inline":
+                continue
+            before = p.text if idx == 0 else kids[idx - 1].tail
+            after = k.tail
+            if before and before != before.rstrip() and not before.rstrip(" \t\r\n").endswith(NBSP) \
+                    and before.strip():
+                r.warn(f"Ordinary whitespace before {describe(k)} (after "
+                       f"{before.strip()[-25:]!r}) is trimmed by Blockpad, so the "
+                       f"text will join. Use &#160;.")
+            if after and after[:1] in " \t\r\n" and after.strip() \
+                    and not after.lstrip(" \t\r\n")[:1] in ".,;:)" \
+                    and not after.lstrip(" \t\r\n").startswith(NBSP):
+                r.warn(f"Ordinary whitespace after {describe(k)} (before "
+                       f"{after.strip()[:25]!r}) is trimmed by Blockpad. Use &#160;.")
 
-    report(path)
+    # --- Embeds -------------------------------------------------------------
+    for e in root.iter("embed"):
+        if any(ch.tag in ("table", "canvas") for ch in e) and "horzalign" not in e.attrib:
+            r.warn("<embed> holding a table/canvas has no horzalign; the skill's "
+                   "default is horzalign=\"Center\".")
+    for cv in root.iter("canvas"):
+        if not any(ch.tag == "include" and ch.attrib.get("target") == "Library.Geometry"
+                   for ch in cv):
+            r.warn(f"<canvas name={cv.attrib.get('name')!r}> does not include "
+                   f"Library.Geometry as its first child.")
+
+    return r
 
 
-def hint_unescaped(text):
-    # Look for formula="...<...>..." style trouble to give a targeted hint.
-    for m in re.finditer(r'formula="([^"]*)"', text):
-        val = m.group(1)
-        if "&" not in val and ("<" in val or ">" in val):
-            err(f"  Likely cause: formula attribute contains an unescaped < or > : "
-                f"formula=\"{val}\". In XML attributes you must write &lt; , &gt; , "
-                f"and &amp; . A lambda 'x => y' becomes 'x =&gt; y'.")
-            break
+def check_identifier(r, name, label, hard):
+    sink = r.err if hard else r.warn
+    if " " in name:
+        sink(f"{label} contains a space; names are identifiers (use title= for "
+             f"display text).")
+        return
+    if CELLREF_RE.fullmatch(name):
+        fix = re.sub(r"(\D+)(\d+)", r"\1_\2", name)
+        sink(f"{label} looks like a cell reference and will be read as one. Use "
+             f"an underscore, e.g. {fix}.")
+    if name[:1].isdigit():
+        sink(f"{label} starts with a digit.")
+    if name in RESERVED:
+        r.warn(f"{label} shadows the built-in constant '{name}' (pi, e, i, j). "
+               f"Pick another name (e.g. e_ecc for eccentricity).")
 
 
-def report(path):
-    for w in WARN:
-        print(f"WARN: {w}")
-    if ERR:
-        for e in ERR:
-            print(f"ERROR: {e}")
-        print(f"\nFAILED: {path} has {len(ERR)} error(s), {len(WARN)} warning(s).")
-        sys.exit(1)
-    print(f"OK: {path} is well-formed ({len(WARN)} warning(s)).")
-    sys.exit(0)
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--strict", action="store_true", help="treat warnings as errors")
+    ap.add_argument("--quiet", action="store_true", help="print only the summary line")
+    a = ap.parse_args(argv)
+
+    failed = False
+    for path in a.files:
+        r = validate(path)
+        if not a.quiet:
+            for w in r.warnings:
+                print(f"WARN:  {w}")
+            for e in r.errors:
+                print(f"ERROR: {e}")
+        bad = bool(r.errors) or bool(a.strict and r.warnings)
+        status = "FAILED" if bad else "OK"
+        print(f"{status}: {path} — {len(r.errors)} error(s), {len(r.warnings)} warning(s).")
+        failed |= bad
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print(__doc__)
-        sys.exit(2)
-    main(sys.argv[1])
+    sys.exit(main())

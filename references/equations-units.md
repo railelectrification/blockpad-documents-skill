@@ -35,6 +35,15 @@ separated by `<break type="tab" />` with matching `tabstops` on the paragraph:
 </paragraph>
 ```
 
+### Demand/capacity checks
+Show the ratio and a text verdict as two live equations:
+```
+DCR_flex = M_u/φM_n                          (valueformat: 2 decimals)
+Check_flex = If(M_u <= φM_n, "OK", "NG")     (escape <= as &lt;= in the attribute)
+```
+`If` returning text is supported (`If(0<1, "A", "B") = "A"`). Leave the text
+result uncached; Blockpad fills it on open.
+
 ### Static (non-computing) equations
 `<staticexp>` shows math notation that does **not** calculate — for writing a
 formula symbolically before plugging in numbers. Use sparingly.
@@ -74,6 +83,8 @@ plain Unicode+underscore form, which is what Blockpad's own files use.)
 | Comparison | `==  !=  <>  <  >  <=  >=` |
 | Lambda | `=>`  (e.g. `x => x^2`) |
 Built-in constants (no parentheses): `pi` / `π`, `e`, `i` / `j` (imaginary).
+Don't use these as value names (`e` for eccentricity, `i` for an interest rate) —
+pick `e_ecc`, `i_rate`.
 With arrays, `+ - * /` do matrix math, falling back to element-wise when shapes
 differ.
 
@@ -118,8 +129,14 @@ the display:
 d_used = Ceiling(d, 5) to mm        ✓  rounds up to the next 5 mm  (= 30 mm)
 d_used = Ceiling(d, 5 mm)           ✗  may raise a units-incompatibility error
 ```
-The same pattern applies to `Floor`, `RoundUp`, `RoundDown` when used to round to
-a multiple.
+The same unitless-argument rule applies to `Floor`. Note that `Round`, `RoundUp`
+and `RoundDown` take a **number of digits**, not a multiple (`RoundUp(d/1 mm, 0)
+* 1 mm` rounds up to the next whole mm); use `Ceiling`/`Floor` when you want a
+multiple like 5 mm or 1/8 in.
+
+Prefer explicit compound units over shorthand like `klf`, `ksf`, `plf`, `pcf`:
+write `kip/ft`, `kip/ft^2`, `lb/ft`, `lb/ft^3`. Compound forms always resolve;
+shorthand tokens may or may not exist in Blockpad's unit table.
 
 Common unit abbreviations: length `in ft m mm cm km`; force `lb kip N kN`;
 moment `kip*ft kN*m`; mass `kg lb g`; pressure `psi ksi Pa kPa MPa` (or compound

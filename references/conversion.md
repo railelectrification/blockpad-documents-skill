@@ -20,11 +20,13 @@ structure*, not just the words.
 2. **Recover the calculation graph.** For every numeric line, decide:
    - Is it an **input** (a given) → a named value: `f_c = 4000 psi`.
    - Is it **derived** → an equation referencing earlier names:
-     `A_g = b*h`, `phi_Pn = phi*0.85*f_c*A_g`.
+     `A_g = b*h`, `φP_n = φ*0.85*f_c*A_g`.
    - Identify the **units** on every quantity. Recovering units is the single
      biggest quality win — `150 kip*ft` not `150`.
-   - Preserve the author's **variable names** where sensible (use LaTeX-style
-     decoration for subscripts: `\(A_g\)`, `\(\phi P_n\)`).
+   - Preserve the author's **variable names** where sensible, written as Unicode
+     Greek + underscore subscripts (`A_g`, `φP_n`, `τ_allow`). Rename any that
+     would be cell-ref-shaped (`P1` → `P_1`) or collide with a constant (`e` →
+     `e_ecc`), and tell the user about each rename.
 3. **Map structure to Blockpad elements** (see `document-structure.md`):
    - Document title → `<title>`. Section headers → `<heading>` (with levels).
    - Narrative → `<paragraph>`. Bullet lists → `<paragraph level="N">` with
@@ -59,17 +61,17 @@ structure*, not just the words.
   an input or a derived result, ask — it changes the formula graph.
 
 ## Example mapping
-Source (PDF) line:  `Mu = wu * L^2 / 8 = 1.2 * 30 * 24^2 / 8 = 3110 ft-k`
-Becomes:
+Source (PDF) line:  `Mu = wu L² / 8 = 3.6 (24)² / 8 = 295 ft-k`
+Becomes (inputs elsewhere in the document: `w_u = 3.6 kip/ft`, `L = 24 ft`):
 ```xml
-<paragraph><dynexp formula="w_u=1.2 klf"><expbody>w_u=1.2 klf</expbody><expresult> = 1.2 klf</expresult></dynexp></paragraph>
-<paragraph><dynexp formula="L=24 ft"><expbody>L=24 ft</expbody><expresult> = 24 ft</expresult></dynexp>
 <paragraph>
-  <dynexp formula="M_u=w_u*L^2/8">
+  <dynexp mathlayout="on" formula="M_u=w_u*L^2/8">
     <expbody>M_u=w_u*L^2/8</expbody>
-    <expresult> = 86.4 kip*ft</expresult>
+    <expresult>&#160;= 259.2 kip*ft</expresult>
   </dynexp>
 </paragraph>
 ```
-(Here recomputing reveals the source's `3110 ft-k` came from a different `wu`/`L`;
-that discrepancy is exactly what you would flag to the user.)
+Recomputing gives 259.2 kip·ft, not the printed 295 — the source has an
+arithmetic or transcription error (3.6 × 576 / 8 = 259.2). Keep the correct
+formula and result, and report the discrepancy to the user with both numbers. Do
+not tweak inputs to reproduce the printed value.

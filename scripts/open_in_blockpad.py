@@ -25,12 +25,37 @@ DEFAULT_EXE = os.path.expandvars(
 )
 
 
+CANDIDATES = [
+    DEFAULT_EXE,
+    os.path.expandvars(r"%ProgramFiles%\Blockpad\Blockpad.exe"),
+    os.path.expandvars(r"%ProgramFiles%\Blockpad\appfiles\Blockpad.exe"),
+]
+
+
+def find_exe():
+    env = os.environ.get("BLOCKPAD_EXE")
+    if env:
+        return env
+    for c in CANDIDATES:
+        if os.path.exists(c):
+            return c
+    return DEFAULT_EXE
+
+
 def main(path):
-    exe = os.environ.get("BLOCKPAD_EXE", DEFAULT_EXE)
+    if os.name != "nt" and "BLOCKPAD_EXE" not in os.environ:
+        print("Blockpad desktop is a Windows app and this machine is not Windows.")
+        print("The file was NOT opened. Tell the user it is statically validated only,")
+        print("and ask them to open it in Blockpad and check the results.")
+        sys.exit(3)
+    exe = find_exe()
     if not os.path.exists(exe):
         print(f"Blockpad.exe not found at: {exe}")
         print("Set the BLOCKPAD_EXE environment variable to the correct path.")
         sys.exit(1)
+    if not path.lower().endswith(".bpad"):
+        print(f"Not a .bpad file: {path}")
+        sys.exit(2)
     if not os.path.exists(path):
         print(f"File not found: {path}")
         sys.exit(1)
