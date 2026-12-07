@@ -2,3 +2,7 @@
 *.bpad -text
 # Packaged skill is a zip archive
 *.skill binary
+# Scripts must keep LF so the shebang works on macOS/Linux
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf

@@ -231,10 +231,14 @@ Common attributes: `fontsize`, `fontweight` (bold/regular), `fontstyle`
   312 auto, Right 624 auto"` and `<break type="tab" />` between segments.
 
 ## Table of contents
-A TOC is a **block** instance that pulls headings from a report. Easiest reliable
-approach is to write the TOC as literal paragraphs with links + page-ref fields:
+A TOC is a **block** instance (`Library.Docs.TableOfContents`) that pulls
+headings from a report. Emit the block with its parameters *and* a `<content>`
+fallback made of literal paragraphs (link + page-ref field per heading). The
+heading ids in the links and `&[PageRef=…]` fields must exist — the validator
+checks this:
 ```xml
-<heading id="toc"><paragraphlabel numbergroup="heading">1.</paragraphlabel>Table of contents</heading>
+<!-- The TOC heading itself is usually unnumbered; numbered headings start after it. -->
+<heading id="toc" level="4">Table of contents</heading>
 <block name="TOC_1" definition="Library.Docs.TableOfContents">
   <parameters>
     <param name="Headings" formula="Library.Text.Headings(MyReport)" />
@@ -244,7 +248,7 @@ approach is to write the TOC as literal paragraphs with links + page-ref fields:
   </parameters>
   <content>
     <paragraph level="0">
-      <link address="#MyReport;heading-intro">2. Introduction</link>
+      <link address="#MyReport;heading-intro">1. Introduction</link>
       <break type="tab" />
       <valuefield type="inline" formula="&amp;[PageRef=heading-intro]" />
     </paragraph>
@@ -287,7 +291,10 @@ The `name` attribute (on frames, sections, named cells, named equations) is an
 - Underscore `_` and `$` are allowed.
 - Case-sensitive.
 - **Must not look like a spreadsheet cell reference** (`A5`, `D150`, `BR12`) —
-  Blockpad will treat it as a cell address.
+  Blockpad will treat it as a cell address. This bites engineering names
+  constantly: `P1`, `L2`, `d1`, `M1`, `F3`, `T2`. Use `P_1`, `L_2`, `d_1`.
+- **Must not shadow a built-in constant**: `pi`/`π`, `e`, `i`, `j`. Eccentricity
+  `e` is the usual offender — use `e_ecc` or `e_x`.
 - Must be unique within its container.
 Greek letters in names must be the **actual Unicode character** (`τ`, `φ`, `σ`,
 `ω`, `θ`, `ν`, `ε`, `Δ`), not a LaTeX command — Blockpad shows `\tau` literally if

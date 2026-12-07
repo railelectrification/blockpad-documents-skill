@@ -92,7 +92,9 @@ Element access `M(row, col)`, whole column `M(*, c)`, whole row `M(r, *)`.
 `Combin(n, k)` · `CombinA(n, k)`
 
 ## Text
-`Concat(t1, t2, ...)` · `Left(count, text)` · `Right(count, text)` ·
+`Concat(t1, t2, ...)` · `Left(count, text)` · `Right(count, text)` (argument order
+as listed in Blockpad's docs — note it is the reverse of Excel; check in-app before
+relying on it) ·
 `Mid(text, start, count)` · `Len(text)` · `Text(value)` · `Value(text)` ·
 `Trim` · `Upper` · `Lower` · `Replace(text, old, new)` ·
 `Find(sub, text)` (case-sensitive) · `Search(sub, text)` (case-insensitive) ·

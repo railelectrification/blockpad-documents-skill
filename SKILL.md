@@ -44,7 +44,9 @@ the relevant one before building that part:
 
 There is also a working starter at `assets/template.bpad` (a report with
 Blockpad's default style rules, a header, a numbered heading, and equations) —
-copy it as a baseline for the polished default look.
+copy it as a baseline for the polished default look — and a builder,
+`scripts/bpad_builder.py`, that produces the same baseline from Python (see
+[Recommended approach](#recommended-approach-build-with-scriptsbpad_builderpy)).
 
 ## Workflow
 
@@ -66,9 +68,11 @@ simple header) and state them.
 Before writing XML, lay out the calculation as a dependency graph:
 - **Inputs** (givens) → named values with units: `f_c = 4000 psi`.
 - **Derived values** → equations referencing earlier names: `A_g = b*h`.
-- Pick clear variable names (LaTeX-style decoration for subscripts/Greek:
-  `\(A_g\)`, `\(\phi P_n\)`, `ε`). Follow the naming rules in
-  `references/document-structure.md` (no spaces, not cell-refs).
+- Pick clear variable names: Unicode Greek + underscore subscripts (`A_g`,
+  `φP_n`, `τ_allow`, `ε`). Follow the naming rules in
+  `references/document-structure.md`: no spaces, **not cell-ref-shaped** (`P1`,
+  `d1`, `L2` are cell addresses — write `P_1`, `d_1`, `L_2`), not a built-in
+  constant (`e`, `i`, `j`, `pi` — use `e_ecc`, `i_rate`), one definition per name.
 - Group into sections/headings that match the engineering narrative.
 
 ### 3. Compute the numbers yourself
@@ -88,22 +92,27 @@ accurate. Keep a table of (name → value, unit) as you go.
 - One or more `<report>` / `<spreadsheet>` frames, each with a spaced `title` and
   an identifier `name` (no spaces).
 - Emit equations as `<dynexp formula="name=expr"><expbody>name=expr</expbody>
-  <expresult> = RESULT UNIT</expresult></dynexp>`. Keep `formula` and `<expbody>`
+  <expresult>&#160;= RESULT UNIT</expresult></dynexp>` (the character before `=` is
+  a non-breaking space, as Blockpad writes it). Keep `formula` and `<expbody>`
   identical. Use `mathlayout="on"` for nice math notation in reports.
 - **Escape XML everywhere** (`&`→`&amp;`, `<`→`&lt;`, `>`→`&gt;`, `"`→`&quot;`).
   This is the #1 source of broken files — lambdas (`x =&gt; y`), comparisons,
   header field codes (`&amp;[Page]`), and string compares all need escaping.
   Build the XML with a real serializer or escape explicitly; never concatenate
   raw formula strings into attributes. A small Python builder is the reliable way
-  to produce a large document — see [Recommended approach](#recommended-approach).
+  to produce a large document — see [Recommended approach](#recommended-approach-build-with-scriptsbpad_builderpy).
 
 ### 5. Validate (static)
 Run the bundled validator before opening:
 ```
-python <skill>/scripts/validate_bpad.py path/to/file.bpad
+python <skill>/scripts/validate_bpad.py --strict path/to/file.bpad
 ```
-It checks XML well-formedness, the document root, frame naming, unescaped
-formula characters, and missing equation bodies. Fix every ERROR; review WARNINGs.
+It checks well-formedness and escaping, BOM, frame/value/table names (spaces,
+cell-ref shapes, reserved constants, duplicate definitions), duplicate ids and
+dangling links/page refs, heading hierarchy, `formula`/`<expbody>` mismatches,
+per-element inline spacing, embed centering, and the formula pitfalls listed
+below. Fix every ERROR. With `--strict` warnings fail too; either fix each one or
+state in the delivery why it is intentional.
 
 ### 6. Verify in Blockpad (visual — the real check)
 Open the file in the installed app:
@@ -117,25 +126,43 @@ professional. Ask the user to confirm what they see, or check a screenshot. If a
 recomputed result differs from your cached value, your formula or units are
 wrong — fix and reopen.
 
+**If Blockpad is not reachable** (you are in a Linux/cloud sandbox, or
+`open_in_blockpad.py` reports the exe is missing): do not claim the file was
+verified. Deliver it as *statically validated, not yet opened*, and give the user
+a short checklist of what to look at on first open — any red/error equations,
+cached vs. recomputed values on the key results, heading numbering, header page
+count, table rounding, drawing labels.
+
 ### 7. Deliver
 Tell the user the file path and give a short summary of what the document
 contains and any assumptions/placeholders. Surface any reconciliation
 discrepancies (for conversions) or values Blockpad couldn't resolve.
 
-## Recommended approach: build with a small Python script
-For anything beyond a few equations, write a short Python script that builds the
-XML using `xml.etree.ElementTree` (or `xml.sax.saxutils.escape`) so escaping and
-structure are correct by construction, then writes UTF-8 **with a BOM**:
+## Recommended approach: build with `scripts/bpad_builder.py`
+For anything beyond a few equations, write a short build script on top of the
+bundled builder. It escapes everything, converts spaces at inline boundaries to
+`&#160;`, numbers headings (`1.`, `1.1.`) with the correct `level` attributes,
+writes default style rules/includes/header, and saves UTF-8 + BOM:
 ```python
-import xml.etree.ElementTree as ET
-# ... build tree ...
-xml_bytes = ET.tostring(document, encoding="utf-8", xml_declaration=True)
-with open(path, "wb") as f:
-    f.write(b"\xef\xbb\xbf")          # BOM
-    f.write(xml_bytes)
+import sys; sys.path.insert(0, "<skill>/scripts")
+from bpad_builder import Doc, Eq, Field, Calc
+
+doc = Doc("Beam B-1 Flexure Check", name="BeamB1", project="Project 1234")
+r = doc.report
+r.heading("Design inputs")                                   # 1.
+r.equations(Eq("L = 24 ft", "24 ft"), Eq("w_u = 3.6 kip/ft", "3.6 kip/ft"))
+r.heading("Flexure", level=2)                                # 1.1.
+r.equations(Eq("M_u = w_u*L^2/8", "259.2 kip*ft"))
+r.para("The factored moment is ", Field("M_u", "259.2 kip*ft", decimals=1), ".")
+r.check("M_u", "<=", "φM_n", name="flex")                    # DCR + OK/NG
+doc.write("beam.bpad")
 ```
-This avoids hand-escaping mistakes and makes regenerating after edits trivial.
-Keep the build script alongside the output so edits re-run cleanly.
+Use `r.raw(element)` for anything the builder doesn't cover (canvas, sections,
+solver sections) — build that element with `xml.etree.ElementTree` so it is still
+escaped. If you hand-roll ElementTree instead, remember that text after an inline
+element goes in that element's `.tail`, and do **not** call `ET.indent` on
+paragraphs: it treats a lone `&#160;` tail as blank and replaces it. Keep the
+build script next to the output so edits re-run cleanly.
 
 ## Core rules (always)
 - **Numbers are equations.** Givens are named values; derived quantities are
@@ -147,12 +174,31 @@ Keep the build script alongside the output so edits re-run cleanly.
   Blockpad recomputes on open, so the `formula` is the source of truth. Cache a
   correct `<expresult>` for immediate display and as a self-check. **Never invent
   a wrong-but-precise-looking result** — omit it instead and let Blockpad fill it.
-- **Names are identifiers.** No spaces, not cell-refs, unique, case-sensitive; use
-  `title` for display names.
+- **Names are identifiers.** No spaces, not cell-refs (`P1` → `P_1`), not a
+  built-in constant (`e`, `i`, `j`, `pi`), one definition each, case-sensitive;
+  use `title` for display names.
 - **Escape XML.** Always.
 - **Open it in Blockpad before claiming success.** Static validation is necessary
-  but not sufficient; the app is the real check and the user chose visual
-  verification.
+  but not sufficient; the app is the real check. If you cannot open it, say so
+  plainly (see step 6).
+
+## Engineering content defaults (what a reviewer expects in a calc)
+Unless the user wants a bare calc sheet, structure the report the way a checker
+would read it:
+1. **Purpose / scope** — one or two sentences: what element, what check.
+2. **Design criteria** — governing codes *with edition* (e.g. AISC 360-22, ACI
+   318-19), load combinations, material grades. Never invent a code clause number;
+   cite only what the user or source gives you, otherwise write the criterion in
+   words.
+3. **Assumptions** — boundary conditions, simplifications, units system.
+4. **Inputs** — named values with units, grouped; source of each non-obvious value.
+5. **Calculations** — dependency-ordered equations under numbered headings.
+6. **Checks** — demand, capacity, **DCR** with 2 decimals, and an `If(...,"OK","NG")`
+   result (`r.check(...)` in the builder). Text results render without a cached
+   value; Blockpad fills them on open.
+7. **Summary** — a results table of governing DCRs.
+Put project, calc title, and page x of y in the header; add prepared-by / checked-by /
+date in the footer when the user gives them (leave labelled blanks otherwise).
 
 ## Presentation defaults (what "professional and presentable" means here)
 Apply these unless the user asks otherwise — they are the difference between a
@@ -194,6 +240,11 @@ document that looks machine-made and one an engineer would hand in:
 - Drawing with no visible labels → add `<planecontainer>` text labels.
 - Value/bold run joined to adjacent text → put `&#160;` (non-breaking space) at the
   inline boundary; ordinary spaces and indentation there are trimmed.
+- Value named `P1`, `L2`, `d1` → read as a cell address; use `P_1`, `L_2`, `d_1`.
+- Value named `e` (eccentricity), `i`, `j` → collides with a built-in constant.
+- `<expbody>` text different from `formula` → the page shows one thing and computes
+  another. Keep them identical (the only exception is Blockpad's own show-steps form,
+  where `<expbody>` is just the name).
 
 The validator (`scripts/validate_bpad.py`) flags several of these automatically;
 still verify visually in Blockpad.
@@ -205,4 +256,12 @@ still verify visually in Blockpad.
   names, style rules) over regenerating, so you preserve the user's formatting and
   ids. Keep `formula` and `<expbody>` in sync; update or clear stale
   `<expresult>`/cached `<num>` values you change.
-- Re-validate and re-open in Blockpad.
+- Edit as text (string replace on the exact element) rather than parsing and
+  re-serialising the whole file with ElementTree: a round-trip drops comments,
+  rewrites the declaration, can strip the BOM, and pretty-printing corrupts
+  mixed-content spacing. Work on a copy; keep the original until the user confirms.
+- When you change an input, every cached result downstream of it is now stale.
+  Either recompute and update them all, or delete their `<expresult>`s so Blockpad
+  fills them — never leave a mix of old and new.
+- Re-validate (run the validator on the original first, so you can tell your new
+  warnings from pre-existing ones) and re-open in Blockpad.

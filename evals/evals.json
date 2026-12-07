@@ -5,19 +5,44 @@
       "id": 1,
       "prompt": "Create a Blockpad calc sheet for a simply supported steel beam: span 24 ft, uniform dead load 1.0 klf and live load 1.5 klf. Use LRFD load combination 1.2D + 1.6L. Compute the factored uniform load, the maximum moment (wL^2/8) and maximum shear (wL/2), and check the moment against an available flexural strength of 350 kip-ft. Make it look like a professional engineering calculation report.",
       "expected_output": "A .bpad report with named-value inputs (w_D, w_L, L), a factored load equation, Mu and Vu equations with units (kip-ft, kip), and a demand/capacity check (Mu <= 350 kip-ft) showing it passes. Headings, clean layout, units throughout.",
-      "files": []
+      "files": [],
+      "expectations": [
+        "Inputs L, w_D, w_L are named values with units (kip/ft, ft), not prose",
+        "w_u = 1.2*w_D + 1.6*w_L evaluates to 3.6 kip/ft",
+        "M_u = 259.2 kip*ft and V_u = 43.2 kip, cached results match",
+        "Demand/capacity shown as DCR ≈ 0.74 with an OK result",
+        "First section heading has no level attribute; numbering 1., 2., ...",
+        "validate_bpad.py --strict passes"
+      ]
     },
     {
       "id": 2,
       "prompt": "Make a Blockpad document that computes the Hertzian line-contact pressure and factor of safety for a steel roller pressed against a flat steel plate. Roller diameter 50 mm, contact length 100 mm, total load 5 kN, E = 210 GPa, Poisson's ratio 0.3, allowable contact stress 1500 MPa. Include a small sketch of the roller on the plate and a table summarizing the results.",
       "expected_output": "A .bpad report using Hertzian line-contact formulas (effective modulus, half-contact-width b, peak pressure p_max = 2F/(pi*b*L)), units throughout, a <canvas> sketch of a circle/roller on a line/plate with a load arrow, and a results table (table or spreadsheet) with p_max and FoS = 1500 MPa / p_max.",
-      "files": []
+      "files": [],
+      "expectations": [
+        "Effective modulus, half-width b, and p_max = 2F/(π b L) are live equations",
+        "p_max is about 271 MPa and FoS = 1500 MPa / p_max is about 5.5",
+        "Canvas contains a circle/arc on a line with a load arrow and <planecontainer> labels",
+        "Results table has rounded valueformat columns and is centered",
+        "validate_bpad.py --strict passes"
+      ]
     },
     {
       "id": 3,
       "prompt": "Convert the attached hand-calc (hand-calc.md) into a live Blockpad document where the numbers are real equations with units, not static text. Preserve the variable names and check that the recomputed results match the source.",
-      "expected_output": "A .bpad report mirroring the shaft-sizing calc: P, N, tau_allow, K as named inputs with units; omega, T, T_d, required d as equations; round-up to 30 mm; and an actual-stress check (23.1 MPa < 40 MPa). Recomputed values should match the source's printed numbers.",
-      "files": ["source/hand-calc.md"]
+      "expected_output": "A .bpad report mirroring the shaft-sizing calc: P, N, tau_allow, K as named inputs with units; omega, T, T_d, required d as equations; round-up to 30 mm; and an actual-stress check (23.2 MPa < 40 MPa). Recomputed values should match the source's printed numbers.",
+      "files": [
+        "evals/source/hand-calc.md"
+      ],
+      "expectations": [
+        "ω is computed as N to rad/s (≈183.3 rad/s), with no manual 2*π factor",
+        "T ≈ 81.85 N*m, T_d ≈ 122.8 N*m, d_req ≈ 25.0 mm",
+        "Rounded diameter uses a unitless multiple (Ceiling(d_req, 5) to mm, or Ceiling(d_req/1 mm, 5)*1 mm) and equals 30 mm",
+        "τ_act ≈ 23.2 MPa with an OK check against τ_allow",
+        "Any differences from the source's printed numbers are reported, not hidden",
+        "validate_bpad.py --strict passes"
+      ]
     }
   ]
 }

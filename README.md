@@ -32,18 +32,18 @@ report — a labeled contact sketch and a rounded results table.*
 
 This is a user‑level skill for Claude Code.
 
-**Option A — drop‑in folder.** Copy the skill into your Claude skills directory:
+**Option A — drop‑in folder.** This repo root *is* the skill folder. Clone or
+copy it so the folder is named `blockpad-documents`:
 
 ```bash
 # macOS / Linux
-cp -r blockpad-documents ~/.claude/skills/
+git clone <repo-url> ~/.claude/skills/blockpad-documents
 
 # Windows (PowerShell)
-Copy-Item -Recurse blockpad-documents "$env:USERPROFILE\.claude\skills\"
+git clone <repo-url> "$env:USERPROFILE\.claude\skills\blockpad-documents"
 ```
 
-(Place `SKILL.md` and its `references/`, `scripts/`, `assets/` folders inside
-`~/.claude/skills/blockpad-documents/`.)
+(`SKILL.md` must sit directly inside `~/.claude/skills/blockpad-documents/`.)
 
 **Option B — packaged file.** Install the bundled
 [`blockpad-documents.skill`](./blockpad-documents.skill) through Claude Code's
@@ -65,21 +65,24 @@ or *"convert this PDF calc into a .bpad file."*
 | `references/solver-scripts.md` | Solver sections, step‑by‑step sections, scripts |
 | `references/conversion.md` | Converting existing documents into `.bpad` |
 | `scripts/validate_bpad.py` | Static validator (XML + schema + known‑pitfall lint) |
-| `scripts/open_in_blockpad.py` | Launch a `.bpad` in the Blockpad desktop app |
+| `scripts/bpad_builder.py` | Python builder: escaping, NBSP spacing, heading numbering, BOM by construction |
+| `scripts/open_in_blockpad.py` | Launch a `.bpad` in the Blockpad desktop app (Windows) |
+| `tools/package_skill.py` | Rebuild `blockpad-documents.skill` from the source files |
 | `assets/template.bpad` | Polished starter document |
-| `evals/evals.json` | Example test prompts used to develop the skill |
+| `evals/evals.json` | Test prompts with expectations; fixture in `evals/source/` |
 
 ## Validating a generated file
 
 ```bash
-python scripts/validate_bpad.py path/to/file.bpad
+python scripts/validate_bpad.py --strict path/to/file.bpad   # warnings fail too
 ```
 
 Checks XML well‑formedness, the `<document>` root, frame naming, unescaped
 formula characters, and a set of verified Blockpad pitfalls (wrong page‑count
 token, LaTeX‑style Greek that won't render, unit‑on‑rounding‑multiple errors,
-manual `2*pi` on `rpm`/`Hz`, and missing non‑breaking spaces around inline
-elements). It is a *static* check — open the file in Blockpad for the real visual
+manual `2*pi` on `rpm`/`Hz`, missing non‑breaking spaces at each inline
+boundary, cell‑ref‑shaped or reserved value names, duplicate definitions and ids,
+heading‑level mistakes, and `formula`/`<expbody>` mismatches). It is a *static* check — open the file in Blockpad for the real visual
 verification.
 
 ## Notes

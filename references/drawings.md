@@ -11,7 +11,7 @@ Drawings (and tables) should be centered by default unless asked otherwise.
 
 ## Canvas
 ```xml
-<embed>
+<embed horzalign="Center">
   <canvas title="Canvas 1" name="Canvas1" unit="in"
           size="6.5 in; 1.8 in; scaletofit" scale="0.7"
           leftindent="150" rightindent="150">
@@ -25,6 +25,8 @@ Drawings (and tables) should be centered by default unless asked otherwise.
   `scaletofit` fits objects to the canvas.
 - `scale` — how large objects appear relative to the paper.
 - `leftindent` / `rightindent` — px indents positioning the canvas in the report.
+  Don't combine large indents with `horzalign="Center"` on the embed; pick one
+  way of positioning (centering is the default).
 - Always `<include target="Library.Geometry" />` as the first child.
 - **Coordinate system: origin at the bottom-left, +x right, +y up.** Points are
   triples `x, y, z` (z is usually `0`). Multiple points in one attribute are
@@ -62,7 +64,9 @@ Drawings (and tables) should be centered by default unless asked otherwise.
 - `<rectangle>`: defined by a corner `origin`, a `dir` edge vector, a `normal`,
   and a `height`. `fillcolor`, `linecolor`, `linethickness` optional. For an
   axis-aligned box from (x0,y0) of width w and height h:
-  `origin="x0, y0, 0" dir="w, 0, 0" normal="0, 0, 1" height="h"`.
+  `origin="x0, y0, 0" dir="w, 0, 0" normal="0, 0, 1" height="h"`. (Files saved by
+  Blockpad sometimes carry a non-unit z in `normal`, as in the example above; a unit
+  normal `0, 0, 1` is the clean form to generate.)
 - `<arc>`: `center`, `normal` (use `0, 0, 1` for the XY plane), `radius`, and
   `startangle`/`endangle` in **radians** measured CCW from +x.
 - `<lineardim>`: `startpoint`→`endpoint` is the measured span; `pointondimline`

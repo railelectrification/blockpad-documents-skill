@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <document version="1.8" language="en-us">
   <stylerule applytoall="True" type="link" textcolor="#034AC8" />
   <stylerule applytoall="True" type="OutlineParagraph" spacingafter="1" spacingbefore="1" />
@@ -46,7 +46,7 @@
       <break type="tab" />
       <dynexp mathlayout="on" formula="C=Sqrt(A^2+B^2)">
         <expbody>C=Sqrt(A^2+B^2)</expbody>
-        <expresult> = 5 ft</expresult>
+        <expresult>&#160;= 5 ft</expresult>
       </dynexp>
     </paragraph>
   </report>
